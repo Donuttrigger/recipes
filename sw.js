@@ -1,6 +1,6 @@
 // Keeps the app's own files on the phone so it opens instantly (and offline).
 // Bump VERSION whenever you change any file so phones pick up the update.
-const VERSION = 'v9';
+const VERSION = 'v10';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/db.js', './js/config.js',
@@ -31,8 +31,9 @@ self.addEventListener('fetch', (e) => {
   if (!isOwnFile && !isLibrary) return; // database calls always go straight to the network
 
   // Network first (so updates arrive), falling back to the saved copy when offline.
+  // no-cache: always ask GitHub if the file changed (GitHub Pages otherwise lets phones reuse files for 10 min)
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, isOwnFile ? { cache: 'no-cache' } : undefined)
       .then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
         return res;
