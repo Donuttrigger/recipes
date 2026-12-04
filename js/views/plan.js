@@ -92,6 +92,26 @@ export function eventSheet({ day } = {}) {
   setTimeout(() => $('#etitle', s.el).focus(), 50);
 }
 
+// Top "+ Add": pick what to add first, then the usual sheet (starting on today; the day can be changed there).
+function addChooser() {
+  const s = sheet(`
+    <h2>What do you want to add?</h2>
+    <button class="block" data-kind="meal" style="margin-top:4px">🍽️ A meal</button>
+    <button class="block" data-kind="event" style="margin-top:8px">📅 A calendar event</button>
+    <button class="block" data-kind="chore" style="margin-top:8px">🧹 A chore</button>
+    <div class="row" style="margin-top:14px"><button id="cancel">Cancel</button></div>`);
+  $('#cancel', s.el).onclick = s.close;
+  s.el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-kind]');
+    if (!b) return;
+    s.close();
+    const day = dayString(new Date());
+    if (b.dataset.kind === 'meal') pickMeal({ day });
+    else if (b.dataset.kind === 'event') eventSheet({ day });
+    else choreSheet({ day });
+  });
+}
+
 // Calendars shown on the Plan tab: list, remove, add.
 function calendarsBlock() {
   if (!store.calReady) {
@@ -363,7 +383,8 @@ export function render(view) {
     }
     view.innerHTML = `
       <div class="topbar"><h1>Plan</h1>
-        <button class="ghost small" id="cal" aria-label="Calendars">📅 Calendars</button></div>
+        <div class="tbtns"><button class="ghost small" id="cal" aria-label="Calendars">📅 Calendars</button>
+        <button class="primary small" id="addany" aria-label="Add something">+ Add</button></div></div>
       <div class="weeknav">
         <button id="prev" aria-label="Previous week">‹</button>
         <button class="wt" id="now">${weekTitle(start)}</button>
@@ -388,6 +409,7 @@ export function render(view) {
     else if (t.id === 'next') { state.offset++; draw(); }
     else if (t.id === 'now') { state.offset = 0; draw(); }
     else if (t.id === 'cal') calendarSheet();
+    else if (t.id === 'addany') addChooser();
     else if (t.dataset.day) pickMeal({ day: t.dataset.day });
     else if (t.dataset.act === 'del') {
       const id = t.closest('li[data-id]').dataset.id;
