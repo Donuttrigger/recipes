@@ -1,9 +1,119 @@
 // Plan: a week at a time, with meals (recipes or anything else) and chores for each day.
 // The same plan shows up in the iPhone Calendar app through a subscribed calendar.
 import { $, $$, esc, toast, sheet, busy, foodEmoji } from '../lib/dom.js';
-import { store, addMeal, deleteMeal, dayString, calendarLinks, newCalendarLinks } from '../db.js';
+import { store, addMeal, deleteMeal, dayString, calendarLinks, newCalendarLinks,
+  loadCalendarSources, loadCalendarEvents, addCalendarSource, deleteCalendarSource, addSharedEvent } from '../db.js';
 import { dueDays } from '../lib/chores.js';
+import { parseIcs, eventsBetween, onDay } from '../lib/ics.js';
 import { choreSheet, tick } from './chores.js';
+
+// Parsed calendars are kept between redraws; re-parsed only when the downloaded text changes.
+const parsed = new Map(); // source id → { text, events }
+function sourceEvents(src) {
+  const text = store.calEvents[src.id];
+  if (!text) return [];
+  const hit = parsed.get(src.id);
+  if (hit && hit.text === text) return hit.events;
+  const events = parseIcs(text);
+  parsed.set(src.id, { text, events });
+  return events;
+}
+let lastCalLoad = 0;
+function refreshCalendarsIfOld() {
+  if (Date.now() - lastCalLoad < 10 * 60000) return;
+  lastCalLoad = Date.now();
+  loadCalendarSources().then(loadCalendarEvents).catch(() => {});
+}
+
+const COLORS = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2'];
+
+function eventRow(ev) {
+  // TeamSnap marks some all-day things as midnight-to-midnight timed events
+  const allDay = ev.allDay || (ev.start.getHours() === 0 && ev.start.getMinutes() === 0 && ev.end - ev.start >= 20 * 3600000);
+  const time = allDay ? 'All day' : ev.start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return `
+    <li class="ev">
+      <span class="mi"><span class="evdot" style="background:${esc(ev.color)}"></span></span>
+      <span class="mt"><span class="ml">${time} · ${esc(ev.source)}</span><span class="cn">${esc(ev.title)}</span>${ev.location ? `<span class="mn">${esc(ev.location)}</span>` : ''}</span>
+    </li>`;
+}
+
+// New event in the shared "Kade & Andrea" iCloud calendar (sent through Home Assistant).
+export function eventSheet({ day } = {}) {
+  const s = sheet(`
+    <h2>📅 New event</h2>
+    <p class="small muted" style="margin-top:-6px">Goes into the shared <b>Kade &amp; Andrea</b> calendar on both iPhones.</p>
+    <label for="etitle" style="margin-top:0">What</label>
+    <input id="etitle" placeholder="e.g. Dentist, Dinner at Mom's" autocomplete="off">
+    <label for="eday">Day</label>
+    <input type="date" id="eday" value="${day || dayString(new Date())}">
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="eallday"> All day</label>
+    <div class="row" id="etimes">
+      <div><label for="estart">Starts</label><input type="time" id="estart" value="18:00"></div>
+      <div><label for="eend">Ends</label><input type="time" id="eend" value="19:00"></div>
+    </div>
+    <label for="enotes">Note <span class="hint">(optional)</span></label>
+    <input id="enotes" autocomplete="off">
+    <div class="row" style="margin-top:18px"><button id="cancel">Cancel</button><button class="primary" id="go">Add event</button></div>`);
+  const allDay = $('#eallday', s.el);
+  allDay.onchange = () => { $('#etimes', s.el).style.display = allDay.checked ? 'none' : ''; };
+  $('#estart', s.el).onchange = (e) => {
+    // keep a one-hour event when the start moves
+    const [h, m] = e.target.value.split(':').map(Number);
+    if (!isNaN(h)) $('#eend', s.el).value = `${String((h + 1) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  };
+  $('#cancel', s.el).onclick = s.close;
+  $('#go', s.el).onclick = async (e) => {
+    const title = $('#etitle', s.el).value.trim();
+    const d = $('#eday', s.el).value;
+    if (!title) return toast('Give the event a name');
+    if (!d) return toast('Pick a day first');
+    let start, end;
+    if (allDay.checked) {
+      const next = new Date(d + 'T12:00');
+      next.setDate(next.getDate() + 1);
+      start = d; end = dayString(next);
+    } else {
+      const a = $('#estart', s.el).value, b = $('#eend', s.el).value;
+      if (!a || !b) return toast('Pick the times');
+      start = `${d}T${a}:00`;
+      // an end time earlier than the start means it runs past midnight
+      const endDay = new Date(d + 'T12:00');
+      if (b <= a) endDay.setDate(endDay.getDate() + 1);
+      end = `${dayString(endDay)}T${b}:00`;
+    }
+    busy(e.target, true);
+    try {
+      await addSharedEvent({ title, allDay: allDay.checked, start, end, notes: $('#enotes', s.el).value.trim() });
+      s.close();
+      toast('Added. It shows here in a minute or two.');
+    } catch (err) { busy(e.target, false); toast(err.message); }
+  };
+  setTimeout(() => $('#etitle', s.el).focus(), 50);
+}
+
+// Calendars shown on the Plan tab: list, remove, add.
+function calendarsBlock() {
+  if (!store.calReady) {
+    return `<div class="calbox"><h3>🗓️ Other calendars</h3><p class="small muted">Showing other calendars here needs a
+      one-time database update: run <b>supabase-shared-calendar.sql</b> in Supabase's SQL Editor.</p></div>`;
+  }
+  return `
+    <div class="calbox">
+      <h3>🗓️ Other calendars on this tab</h3>
+      <ul class="calsrc">${store.calSources.map((c) => `
+        <li><span class="evdot" style="background:${esc(c.color)}"></span><span>${esc(c.name)}</span>
+          <button class="x" data-delsrc="${c.id}" aria-label="Remove ${esc(c.name)}">×</button></li>`).join('')
+        || '<li class="muted small">None yet.</li>'}</ul>
+      <form id="srcform">
+        <input id="srcname" placeholder="Name, e.g. Kade & Andrea" autocomplete="off">
+        <input id="srcurl" placeholder="Calendar link (webcal:// or https://)" autocomplete="off" inputmode="url">
+        <button class="block" type="submit" style="margin-top:8px">+ Show this calendar</button>
+      </form>
+      <p class="small muted">iCloud calendar: in the iPhone Calendar app tap <b>Calendars</b>, the <b>ⓘ</b> next to it,
+      turn on <b>Public Calendar</b>, tap <b>Share Link…</b> → <b>Copy</b>, and paste it here.</p>
+    </div>`;
+}
 
 export const tab = 'plan';
 export const MEALS = [
@@ -78,7 +188,8 @@ export function pickMeal({ day, recipe } = {}) {
         <input id="pother" placeholder="e.g. Leftovers, Pizza night" autocomplete="off" enterkeyhint="done">
         <button class="primary" type="submit">Add</button>
       </form>
-      <button class="block" id="pchore" style="margin-top:6px">🧹 Add a chore instead</button>`}`);
+      <button class="block" id="pchore" style="margin-top:6px">🧹 Add a chore instead</button>
+      <button class="block" id="pevent" style="margin-top:6px">📅 Add a calendar event instead</button>`}`);
 
   $('#pmeal', s.el).addEventListener('click', (e) => {
     const b = e.target.closest('[data-meal]');
@@ -113,6 +224,7 @@ export function pickMeal({ day, recipe } = {}) {
       : `<li class="muted small" style="padding:10px 0">${store.recipes.length ? 'No recipe matches.' : 'No recipes yet.'}</li>`;
   };
   $('#pchore', s.el).onclick = () => { const d = $('#pday', s.el).value; s.close(); choreSheet({ day: d }); };
+  $('#pevent', s.el).onclick = () => { const d = $('#pday', s.el).value; s.close(); eventSheet({ day: d }); };
   $('#pq', s.el).addEventListener('input', drawList);
   $('#plist', s.el).addEventListener('click', (e) => {
     const b = e.target.closest('[data-rid]');
@@ -129,11 +241,35 @@ export function pickMeal({ day, recipe } = {}) {
 
 export function calendarSheet() {
   const s = sheet(`
-    <h2>📅 See it in your iPhone Calendar</h2>
+    <h2>📅 Calendars</h2>
     <p class="small muted" style="margin-top:-6px">Meals and chores each get their own calendar, so you can give them
     different colours or hide one. They update by themselves (the iPhone checks about once an hour).
     Do this once on each iPhone.</p>
+    <div id="csrc">${calendarsBlock()}</div>
     <div id="cbody"><p class="center muted"><span class="spinner"></span></p></div>`);
+
+  const redrawSources = () => { $('#csrc', s.el).innerHTML = calendarsBlock(); };
+  $('#csrc', s.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('#srcname', s.el).value.trim();
+    const url = $('#srcurl', s.el).value.trim();
+    if (!name || !/^(webcals?|https?):\/\//i.test(url)) return toast('Give it a name and paste the calendar link');
+    const btn = e.target.querySelector('button');
+    busy(btn, true);
+    try {
+      await addCalendarSource({ name, url, color: COLORS[store.calSources.length % COLORS.length] });
+      toast(`${name} added`);
+    } catch (err) { toast(err.message); }
+    redrawSources();
+  });
+  $('#csrc', s.el).addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-delsrc]');
+    if (!b) return;
+    const src = store.calSources.find((c) => c.id === b.dataset.delsrc);
+    if (!src || !confirm(`Stop showing “${src.name}” here? (The calendar itself isn't touched.)`)) return;
+    try { await deleteCalendarSource(src.id); } catch (err) { toast(err.message); }
+    redrawSources();
+  });
 
   const block = (key, title, extra) => `
     <div class="calbox">
@@ -196,6 +332,14 @@ export function render(view) {
     const start = weekStart(state.offset);
     const today = dayString(new Date());
     const openChores = store.choresReady ? store.chores.filter((c) => !c.done_at) : [];
+    // Other calendars' events for this week (midnight to midnight, local time)
+    const from = new Date(start); from.setHours(0, 0, 0, 0);
+    const to = new Date(from); to.setDate(to.getDate() + 7);
+    const weekEvents = store.calReady ? store.calSources.flatMap((src) => {
+      try {
+        return eventsBetween(sourceEvents(src), from, to).map((ev) => ({ ...ev, source: src.name, color: src.color }));
+      } catch { return []; }
+    }) : [];
     let html = '';
     for (let i = 0; i < 7; i++) {
       const d = new Date(start);
@@ -204,6 +348,9 @@ export function render(view) {
       const meals = store.meals.filter((m) => m.day === key)
         .sort((a, b) => MEALS.indexOf(mealInfo(a.meal)) - MEALS.indexOf(mealInfo(b.meal)));
       const chores = openChores.filter((c) => dueDays(c, key, key).length || (key === today && c.next_due < today));
+      const dayStart = new Date(d); dayStart.setHours(0, 0, 0, 0);
+      const events = weekEvents.filter((ev) => onDay(ev, dayStart))
+        .sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
       html += `
         <section class="day ${key === today ? 'today' : ''} ${key < today ? 'past' : ''}">
           <div class="dh">
@@ -211,12 +358,12 @@ export function render(view) {
             <span class="dd">${fmt(d, { month: 'short', day: 'numeric' })}</span>
             <button class="ghost small add" data-day="${key}" aria-label="Add a meal">+ Add</button>
           </div>
-          ${meals.length || chores.length ? `<ul class="meals">${meals.map(mealRow).join('')}${chores.map((c) => choreRow(c, key, today)).join('')}</ul>` : ''}
+          ${meals.length || chores.length || events.length ? `<ul class="meals">${events.map(eventRow).join('')}${meals.map(mealRow).join('')}${chores.map((c) => choreRow(c, key, today)).join('')}</ul>` : ''}
         </section>`;
     }
     view.innerHTML = `
       <div class="topbar"><h1>Plan</h1>
-        <button class="ghost small" id="cal" aria-label="Show in iPhone Calendar">📅 iPhone Calendar</button></div>
+        <button class="ghost small" id="cal" aria-label="Calendars">📅 Calendars</button></div>
       <div class="weeknav">
         <button id="prev" aria-label="Previous week">‹</button>
         <button class="wt" id="now">${weekTitle(start)}</button>
@@ -250,8 +397,9 @@ export function render(view) {
   view.addEventListener('click', onClick);
 
   draw();
+  refreshCalendarsIfOld();
   return {
-    update: (what) => ['meals', 'recipes', 'chores'].includes(what) && draw(),
+    update: (what) => ['meals', 'recipes', 'chores', 'calendars'].includes(what) && draw(),
     cleanup: () => view.removeEventListener('click', onClick),
   };
 }

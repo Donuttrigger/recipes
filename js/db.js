@@ -322,6 +322,56 @@ export async function newCalendarLinks() {
   return feedUrls(check(await sb.rpc('new_calendar_feed_token')));
 }
 
+// ---- shared calendars (iCloud "Kade & Andrea", hockey…) shown on the Plan tab -----
+// The .ics files are fetched by the database (browsers can't read iCloud links), parsed on the phone.
+store.calSources = cache('calSources') || [];
+store.calEvents = cache('calEvents') || {}; // source id → raw .ics text
+store.calReady = true; // false until supabase-shared-calendar.sql has been run
+
+export async function loadCalendarSources() {
+  const { data, error } = await sb.from('calendar_sources').select('*').order('created_at');
+  if (error) {
+    if (/calendar_sources/.test(error.message || '')) { store.calReady = false; emit('calendars'); return []; }
+    throw new Error(error.message);
+  }
+  store.calReady = true;
+  store.calSources = data;
+  cache('calSources', data);
+  emit('calendars');
+  return data;
+}
+
+// Download every calendar (in parallel); a broken link only affects its own calendar.
+export async function loadCalendarEvents() {
+  if (!store.calReady) return;
+  await Promise.all(store.calSources.map(async (s) => {
+    try { store.calEvents[s.id] = check(await sb.rpc('fetch_calendar_source', { source: s.id })); }
+    catch (e) { console.warn('calendar', s.name, e.message); }
+  }));
+  for (const id of Object.keys(store.calEvents)) if (!store.calSources.some((s) => s.id === id)) delete store.calEvents[id];
+  cache('calEvents', store.calEvents);
+  emit('calendars');
+}
+
+export async function addCalendarSource({ name, url, color }) {
+  check(await sb.from('calendar_sources').insert({ name, url, color }));
+  await loadCalendarSources();
+  return loadCalendarEvents();
+}
+export async function deleteCalendarSource(id) {
+  check(await sb.from('calendar_sources').delete().eq('id', id));
+  return loadCalendarSources();
+}
+
+// Adds an event to the shared iCloud calendar (through Home Assistant). Times are local "YYYY-MM-DDTHH:MM:SS",
+// all-day events use dates and an end date the day after the last day (calendar convention).
+export async function addSharedEvent({ title, allDay, start, end, notes = '' }) {
+  check(await sb.rpc('add_shared_event', { title, all_day: allDay, starts: start, ends: end, notes }));
+  // iCloud's shared link takes a little while to show new events
+  setTimeout(() => loadCalendarEvents().catch(() => {}), 20000);
+  setTimeout(() => loadCalendarEvents().catch(() => {}), 90000);
+}
+
 // ---- live sync between phones ---------------------------------------------------
 let reloadTimers = {};
 function reloadSoon(what, fn) {
@@ -346,7 +396,12 @@ export function startSync() {
   sb.channel('household-chores')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chores' }, () => reloadSoon('c', loadChores))
     .subscribe();
+  sb.channel('household-calendars')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_sources' },
+      () => reloadSoon('k', () => loadCalendarSources().then(loadCalendarEvents)))
+    .subscribe();
 }
 export function refreshAll() {
-  return Promise.all([loadRecipes(), loadShopping(), loadLists(), loadMeals(), loadChores()]);
+  return Promise.all([loadRecipes(), loadShopping(), loadLists(), loadMeals(), loadChores(),
+    loadCalendarSources().then(loadCalendarEvents).catch(() => {})]);
 }
