@@ -1,6 +1,7 @@
 // Andrea's work schedule: a month at a time, tap days to mark them working or off (copied from her work app).
 // It shows on the Plan tab, the kitchen screen and both iPhones ("Andrea working" / "Andrea off" calendars).
-import { $, $$, esc, toast } from '../lib/dom.js';
+import { $, $$, esc, toast, sheet, busy } from '../lib/dom.js';
+import { readScreenshot } from '../lib/workshot.js';
 import { store, dayString, workDay, setWorkDays } from '../db.js';
 import { calendarSheet } from './plan.js';
 
@@ -11,6 +12,42 @@ const MODES = [
   { id: 'off', label: '🌴 Off' },
   { id: 'clear', label: '✕ Clear' },
 ];
+// Reads a screenshot of her work app's month view, shows what it found, saves on "Save".
+async function fromScreenshot(file, month, onSaved) {
+  let found;
+  try {
+    const img = await createImageBitmap(file);
+    found = readScreenshot(img, month);
+  } catch { found = []; }
+  if (!found.length) {
+    toast('Couldn\'t read that one. Use a real screenshot of the month view (side + volume up), not a photo.', 6000);
+    return;
+  }
+  const work = found.filter((f) => f.status === 'work').map((f) => f.day);
+  const off = found.filter((f) => f.status === 'off').map((f) => f.day);
+  const label = (d) => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const monthName = new Date(month + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const s = sheet(`
+    <h2>📷 ${esc(monthName)}</h2>
+    <p class="small muted" style="margin-top:-6px">Found <b>${work.length} working</b> and <b>${off.length} off</b> days,
+    ${esc(label(found[0].day))} to ${esc(label(found.at(-1).day))}. Days with no coloured square (or a flag) are left as they are.</p>
+    <p class="small"><span class="workchip work">Working</span> ${work.map(label).map(esc).join(', ') || 'none'}</p>
+    <p class="small"><span class="workchip off">Off</span> ${off.map(label).map(esc).join(', ') || 'none'}</p>
+    <p class="small muted">Wrong month? Cancel, go to the right month with ‹ ›, and pick the screenshot again.</p>
+    <div class="row" style="margin-top:14px"><button id="cancel">Cancel</button><button class="primary" id="save">Save</button></div>`);
+  $('#cancel', s.el).onclick = s.close;
+  $('#save', s.el).onclick = async (e) => {
+    busy(e.target, true);
+    try {
+      await setWorkDays(work, 'work');
+      await setWorkDays(off, 'off');
+      s.close();
+      toast(`${monthName} saved`);
+      onSaved();
+    } catch (err) { busy(e.target, false); toast(err.message); }
+  };
+}
+
 const state = { offset: 0, mode: 'work' }; // months away from this month, remembered while the app is open
 
 function monthStart(offset) {
@@ -52,8 +89,9 @@ export function render(view) {
     }
     view.innerHTML = `
       <div class="topbar"><h1>Andrea's work</h1><button class="ghost small" id="back">‹ Plan</button></div>
-      <p class="small muted" style="margin-top:-6px">Pick <b>Working</b> or <b>Off</b>, then tap the days. Tap a day again to clear it.
-      Saves right away, and shows on the kitchen screen and both iPhones.</p>
+      <p class="small muted" style="margin-top:-6px">Easiest: go to the month, tap <b>📷 Read a screenshot</b> and pick a screenshot
+      of that month from the work app. Or pick <b>Working</b> or <b>Off</b> and tap the days (tap again to clear).
+      Shows on the kitchen screen and both iPhones.</p>
       <div class="seg" id="wmode">${MODES.map((m) => `<button type="button" data-mode="${m.id}" class="${m.id} ${m.id === state.mode ? 'on' : ''}">${m.label}</button>`).join('')}</div>
       <div class="weeknav">
         <button id="prev" aria-label="Previous month">‹</button>
@@ -61,6 +99,8 @@ export function render(view) {
         <button id="next" aria-label="Next month">›</button>
       </div>
       <div class="wgrid">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<span class="wh">${d}</span>`).join('')}${cells}</div>
+      <label class="btn primary" style="display:flex;width:100%;box-sizing:border-box;margin:12px 0 0">📷 Read a screenshot of ${esc(first.toLocaleDateString(undefined, { month: 'long' }))}
+        <input type="file" id="shot" accept="image/*" hidden></label>
       <p class="small muted center" style="padding:10px 0 0">${n.work} working · ${n.off} off${n.none ? ` · ${n.none} not set` : ''}</p>
       ${n.none ? `<button class="block" id="restoff" style="margin-top:8px">🌴 Mark the ${n.none} empty day${n.none === 1 ? '' : 's'} as off</button>` : ''}
       <button class="block" id="cal" style="margin-top:8px">📅 Show it in the iPhone Calendar</button>`;
@@ -93,10 +133,18 @@ export function render(view) {
     }
   };
   view.addEventListener('click', onClick);
+  const onFile = (e) => {
+    if (e.target.id !== 'shot' || !e.target.files[0]) return;
+    const d = monthStart(state.offset);
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    fromScreenshot(e.target.files[0], month, () => { state.offset++; draw(); });
+    e.target.value = '';
+  };
+  view.addEventListener('change', onFile);
 
   draw();
   return {
     update: (what) => what === 'work' && draw(),
-    cleanup: () => view.removeEventListener('click', onClick),
+    cleanup: () => { view.removeEventListener('click', onClick); view.removeEventListener('change', onFile); },
   };
 }
