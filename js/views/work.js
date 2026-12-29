@@ -8,8 +8,8 @@ import { calendarSheet } from './plan.js';
 export const tab = 'plan';
 
 const MODES = [
-  { id: 'work', label: '💼 Working' },
-  { id: 'off', label: '🌴 Off' },
+  { id: 'work', label: 'Working' },
+  { id: 'off', label: 'Off' },
   { id: 'clear', label: '✕ Clear' },
 ];
 // Reads a screenshot of her work app's month view, shows what it found, saves on "Save".
@@ -102,7 +102,7 @@ export function render(view) {
       <label class="btn primary" style="display:flex;width:100%;box-sizing:border-box;margin:12px 0 0">📷 Read a screenshot of ${esc(first.toLocaleDateString(undefined, { month: 'long' }))}
         <input type="file" id="shot" accept="image/*" hidden></label>
       <p class="small muted center" style="padding:10px 0 0">${n.work} working · ${n.off} off${n.none ? ` · ${n.none} not set` : ''}</p>
-      ${n.none ? `<button class="block" id="restoff" style="margin-top:8px">🌴 Mark the ${n.none} empty day${n.none === 1 ? '' : 's'} as off</button>` : ''}
+      ${n.none ? `<button class="block" id="restoff" style="margin-top:8px">Mark the ${n.none} empty day${n.none === 1 ? '' : 's'} as off</button>` : ''}
       <button class="block" id="cal" style="margin-top:8px">📅 Show it in the iPhone Calendar</button>`;
   };
 

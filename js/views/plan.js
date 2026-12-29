@@ -144,6 +144,7 @@ export const MEALS = [
 // Andrea working / off, next to the date
 function workChip(key) {
   const st = store.workReady && workDay(key)?.status;
+  if (st === 'off' && [0, 6].includes(new Date(key + 'T12:00').getDay())) return ''; // weekends off are normal (Andrea)
   return st ? ` <span class="workchip ${st}">${st === 'work' ? 'Andrea works' : 'Andrea off'}</span>` : '';
 }
 const mealInfo = (id) => MEALS.find((m) => m.id === id) || MEALS[2];
@@ -308,7 +309,7 @@ export function calendarSheet() {
     $('#cbody', s.el).innerHTML = `
       ${block('meals', '🍽️ Meals', '')}
       ${block('chores', '🧹 Chores', '<p class="small muted">To get an 8 AM alert on chore days, turn <b>Remove Alerts</b> off on the subscribe screen.</p>')}
-      ${urls.workReady ? `${block('work', '💼 Andrea working', '')}${block('off', '🌴 Andrea off', '<p class="small muted">Two calendars, so either one can be hidden in the Calendar app.</p>')}`
+      ${urls.workReady ? `${block('work', 'Andrea working', '')}${block('off', 'Andrea off', '<p class="small muted">Two calendars, so either one can be hidden in the Calendar app.</p>')}`
         : '<p class="small muted">Andrea\'s work calendars appear here once supabase-work-schedule.sql has been run.</p>'}
       <p class="small muted">Tap <b>Subscribe on this iPhone</b>, then <b>Subscribe</b> and <b>Add</b>. If nothing opens, copy the link, then:
       <b>Settings → Apps → Calendar → Calendar Accounts → Add Account → Other → Add Subscribed Calendar</b>,
@@ -366,7 +367,7 @@ export function render(view) {
     const weekEvents = store.calReady ? store.calSources.flatMap((src) => {
       try {
         return eventsBetween(sourceEvents(src), from, to)
-          .filter((ev) => !/^\S+ Andrea (working|off)/.test(ev.title)) // work days copied into iCloud: shown as the day's chip instead
+          .filter((ev) => !/^(\S+ )?Andrea (working|off)\b/.test(ev.title)) // work days copied into iCloud: shown as the day's chip instead
           .map((ev) => ({ ...ev, source: src.name, color: src.color }));
       } catch { return []; }
     }) : [];
@@ -401,7 +402,7 @@ export function render(view) {
         <button id="next" aria-label="Next week">›</button>
       </div>
       ${html}
-      <button class="block" id="work" style="margin-top:4px">💼 Andrea's work schedule</button>`;
+      <button class="block" id="work" style="margin-top:4px">Andrea's work schedule</button>`;
   };
 
   // The screen's element is shared with every other screen, so remove this on the way out.

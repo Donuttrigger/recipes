@@ -59,7 +59,7 @@ begin
       || 'DTSTAMP:' || stamp || nl
       || 'DTSTART;VALUE=DATE:' || to_char(w.day, 'YYYYMMDD') || nl
       || 'DTEND;VALUE=DATE:' || to_char(w.day + 1, 'YYYYMMDD') || nl
-      || ics_fold('SUMMARY:' || ics_text(case w.status when 'work' then '💼 Andrea working' else '🌴 Andrea off' end
+      || ics_fold('SUMMARY:' || ics_text(case w.status when 'work' then 'Andrea working' else 'Andrea off' end
            || case when w.note <> '' then ' · ' || w.note else '' end)) || nl
       || ics_fold('URL:' || app || '#/work') || nl
       || 'TRANSP:TRANSPARENT' || nl
