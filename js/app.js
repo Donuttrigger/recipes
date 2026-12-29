@@ -11,6 +11,7 @@ import * as form from './views/form.js';
 import * as shop from './views/shop.js';
 import * as plan from './views/plan.js';
 import * as chores from './views/chores.js';
+import * as work from './views/work.js';
 
 const routes = [
   { path: /^$/, view: list },
@@ -20,6 +21,7 @@ const routes = [
   { path: /^shop$/, view: shop },
   { path: /^plan$/, view: plan },
   { path: /^chores$/, view: chores },
+  { path: /^work$/, view: work },
 ];
 
 const viewEl = $('#view');

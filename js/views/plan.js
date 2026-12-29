@@ -1,7 +1,7 @@
 // Plan: a week at a time, with meals (recipes or anything else) and chores for each day.
 // The same plan shows up in the iPhone Calendar app through a subscribed calendar.
 import { $, $$, esc, toast, sheet, busy, foodEmoji } from '../lib/dom.js';
-import { store, addMeal, deleteMeal, dayString, calendarLinks, newCalendarLinks,
+import { store, addMeal, deleteMeal, dayString, workDay, calendarLinks, newCalendarLinks,
   loadCalendarSources, loadCalendarEvents, addCalendarSource, deleteCalendarSource, addSharedEvent } from '../db.js';
 import { dueDays } from '../lib/chores.js';
 import { parseIcs, eventsBetween, onDay } from '../lib/ics.js';
@@ -141,6 +141,11 @@ export const MEALS = [
   { id: 'lunch', label: 'Lunch', icon: '🥪' },
   { id: 'dinner', label: 'Dinner', icon: '🍽️' },
 ];
+// Andrea working / off, next to the date
+function workChip(key) {
+  const st = store.workReady && workDay(key)?.status;
+  return st ? ` <span class="workchip ${st}">${st === 'work' ? 'Andrea works' : 'Andrea off'}</span>` : '';
+}
 const mealInfo = (id) => MEALS.find((m) => m.id === id) || MEALS[2];
 const state = { offset: 0 }; // weeks away from this week, remembered while the app is open
 
@@ -303,6 +308,8 @@ export function calendarSheet() {
     $('#cbody', s.el).innerHTML = `
       ${block('meals', '🍽️ Meals', '')}
       ${block('chores', '🧹 Chores', '<p class="small muted">To get an 8 AM alert on chore days, turn <b>Remove Alerts</b> off on the subscribe screen.</p>')}
+      ${urls.workReady ? `${block('work', '💼 Andrea working', '')}${block('off', '🌴 Andrea off', '<p class="small muted">Two calendars, so either one can be hidden in the Calendar app.</p>')}`
+        : '<p class="small muted">Andrea\'s work calendars appear here once supabase-work-schedule.sql has been run.</p>'}
       <p class="small muted">Tap <b>Subscribe on this iPhone</b>, then <b>Subscribe</b> and <b>Add</b>. If nothing opens, copy the link, then:
       <b>Settings → Apps → Calendar → Calendar Accounts → Add Account → Other → Add Subscribed Calendar</b>,
       paste it, tap <b>Next</b>, then <b>Save</b>.</p>
@@ -324,7 +331,7 @@ export function calendarSheet() {
     $('#reset', s.el).onclick = async (e) => {
       if (!confirm('Make new links? Any iPhone using the old ones stops updating and has to subscribe again.')) return;
       busy(e.target, true);
-      try { draw(await newCalendarLinks()); toast('New links made'); }
+      try { draw({ ...(await newCalendarLinks()), workReady: urls.workReady }); toast('New links made'); }
       catch (err) { busy(e.target, false); toast(err.message); }
     };
   };
@@ -334,7 +341,8 @@ export function calendarSheet() {
       // Make sure the database has the two-calendar version before handing out the links
       const res = await fetch(urls.chores).catch(() => null);
       if (res && !res.ok) throw new Error('The calendars need a database update first: run supabase-chores.sql again in Supabase.');
-      draw(urls);
+      const work = await fetch(urls.work).catch(() => null);
+      draw({ ...urls, workReady: !!work?.ok });
     })
     .catch((e) => { $('#cbody', s.el).innerHTML = `<p class="err">${esc(e.message)}</p>`; });
 }
@@ -375,7 +383,7 @@ export function render(view) {
         <section class="day ${key === today ? 'today' : ''} ${key < today ? 'past' : ''}">
           <div class="dh">
             <span class="dn">${key === today ? 'Today' : fmt(d, { weekday: 'long' })}</span>
-            <span class="dd">${fmt(d, { month: 'short', day: 'numeric' })}</span>
+            <span class="dd">${fmt(d, { month: 'short', day: 'numeric' })}${workChip(key)}</span>
             <button class="ghost small add" data-day="${key}" aria-label="Add a meal">+ Add</button>
           </div>
           ${meals.length || chores.length || events.length ? `<ul class="meals">${events.map(eventRow).join('')}${meals.map(mealRow).join('')}${chores.map((c) => choreRow(c, key, today)).join('')}</ul>` : ''}
@@ -390,7 +398,8 @@ export function render(view) {
         <button class="wt" id="now">${weekTitle(start)}</button>
         <button id="next" aria-label="Next week">›</button>
       </div>
-      ${html}`;
+      ${html}
+      <button class="block" id="work" style="margin-top:4px">💼 Andrea's work schedule</button>`;
   };
 
   // The screen's element is shared with every other screen, so remove this on the way out.
@@ -409,6 +418,7 @@ export function render(view) {
     else if (t.id === 'next') { state.offset++; draw(); }
     else if (t.id === 'now') { state.offset = 0; draw(); }
     else if (t.id === 'cal') calendarSheet();
+    else if (t.id === 'work') location.hash = '#/work';
     else if (t.id === 'addany') addChooser();
     else if (t.dataset.day) pickMeal({ day: t.dataset.day });
     else if (t.dataset.act === 'del') {
@@ -421,7 +431,7 @@ export function render(view) {
   draw();
   refreshCalendarsIfOld();
   return {
-    update: (what) => ['meals', 'recipes', 'chores', 'calendars'].includes(what) && draw(),
+    update: (what) => ['meals', 'recipes', 'chores', 'calendars', 'work'].includes(what) && draw(),
     cleanup: () => view.removeEventListener('click', onClick),
   };
 }

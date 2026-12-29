@@ -29,6 +29,8 @@ export const store = {
   mealsReady: true, // false until the calendar part of the database is set up
   chores: cache('chores') || [],
   choresReady: true, // false until supabase-chores.sql has been run
+  work: cache('work') || [],
+  workReady: true, // false until supabase-work-schedule.sql has been run
 };
 
 function check({ data, error }) {
@@ -50,8 +52,8 @@ export async function signIn(email, password) {
 }
 export async function signOut() {
   await sb.auth.signOut();
-  store.recipes = []; store.shopping = []; store.meals = []; store.chores = []; store.lists = [];
-  cache('recipes', []); cache('shopping', []); cache('meals', []); cache('chores', []); cache('lists', []);
+  store.recipes = []; store.shopping = []; store.meals = []; store.chores = []; store.lists = []; store.work = [];
+  cache('work', []); cache('recipes', []); cache('shopping', []); cache('meals', []); cache('chores', []); cache('lists', []);
 }
 
 // ---- recipes ----------------------------------------------------------------
@@ -303,17 +305,62 @@ export async function undoChore(id) {
   return loadChores();
 }
 
+// ---- Andrea's work schedule ------------------------------------------------------
+// One row per day: status 'work' or 'off'. No row = not scheduled yet.
+function saveWork() {
+  store.work.sort((a, b) => a.day.localeCompare(b.day));
+  cache('work', store.work);
+  emit('work');
+}
+
+export async function loadWork() {
+  const since = new Date();
+  since.setDate(since.getDate() - 60);
+  const { data, error } = await sb.from('work_days').select('*').gte('day', dayString(since)).order('day');
+  if (error) {
+    if (/work_days/.test(error.message || '')) { store.workReady = false; emit('work'); return []; }
+    throw new Error(error.message);
+  }
+  store.workReady = true;
+  store.work = data;
+  saveWork();
+  return store.work;
+}
+
+export const workDay = (day) => store.work.find((w) => w.day === day);
+
+// Sets several days at once. status 'work' / 'off', or null to clear them. The screen updates first.
+export async function setWorkDays(days, status) {
+  if (!days.length) return;
+  const who = (await getSession())?.user?.email?.split('@')[0] || '';
+  const before = store.work;
+  store.work = store.work.filter((w) => !days.includes(w.day));
+  if (status) store.work.push(...days.map((day) => ({ day, status, note: workDay(day)?.note || '', updated_by: who })));
+  saveWork();
+  try {
+    if (status) {
+      check(await sb.from('work_days').upsert(days.map((day) => ({ day, status, updated_by: who, updated_at: new Date().toISOString() }))));
+    } else {
+      check(await sb.from('work_days').delete().in('day', days));
+    }
+  } catch (e) {
+    store.work = before;
+    saveWork();
+    throw e;
+  }
+}
+
 // The private links iPhones subscribe to (Settings > Calendar > Add Subscribed Calendar):
 // one calendar for meals and one for chores, sharing one private code.
 function feedUrls(token) {
-  const url = (cal) => {
-    const u = new URL(`${SUPABASE_URL}/rest/v1/rpc/meal_calendar`);
+  const url = (cal, fn = 'meal_calendar') => {
+    const u = new URL(`${SUPABASE_URL}/rest/v1/rpc/${fn}`);
     u.searchParams.set('feed', token);
     u.searchParams.set('cal', cal);
     u.searchParams.set('apikey', SUPABASE_ANON_KEY);
     return u.toString();
   };
-  return { meals: url('meals'), chores: url('chores') };
+  return { meals: url('meals'), chores: url('chores'), work: url('work', 'work_calendar'), off: url('off', 'work_calendar') };
 }
 export async function calendarLinks() {
   return feedUrls(check(await sb.rpc('calendar_feed_token')));
@@ -396,12 +443,15 @@ export function startSync() {
   sb.channel('household-chores')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chores' }, () => reloadSoon('c', loadChores))
     .subscribe();
+  sb.channel('household-work')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'work_days' }, () => reloadSoon('w', loadWork))
+    .subscribe();
   sb.channel('household-calendars')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_sources' },
       () => reloadSoon('k', () => loadCalendarSources().then(loadCalendarEvents)))
     .subscribe();
 }
 export function refreshAll() {
-  return Promise.all([loadRecipes(), loadShopping(), loadLists(), loadMeals(), loadChores(),
+  return Promise.all([loadRecipes(), loadShopping(), loadLists(), loadMeals(), loadChores(), loadWork().catch(() => {}),
     loadCalendarSources().then(loadCalendarEvents).catch(() => {})]);
 }

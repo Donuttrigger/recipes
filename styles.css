@@ -265,3 +265,19 @@ h3.sec { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; colo
 label.check { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 label.check input { width: 22px; height: 22px; margin: 0; }
 .topbar .tbtns { display: flex; gap: 6px; align-items: center; }
+/* Andrea's work schedule (month grid, colours like her work app) */
+:root { --work: #9b6bd3; --off: #e8466e; }
+.seg button.work.on { background: var(--work); border-color: var(--work); color: #fff; }
+.seg button.off.on { background: var(--off); border-color: var(--off); color: #fff; }
+.seg button.clear.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.wgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.wgrid .wh { text-align: center; font-size: 13px; color: var(--muted); padding-bottom: 2px; }
+.wday { aspect-ratio: 1; min-height: 0; padding: 0; border-radius: 12px; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); font-size: 17px; font-weight: 600; touch-action: manipulation; }
+.wday.work { background: var(--work); border-color: var(--work); color: #fff; }
+.wday.off { background: var(--off); border-color: var(--off); color: #fff; }
+.wday.today { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.wday.past { opacity: .5; }
+.workchip { display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; color: #fff; vertical-align: 2px; }
+.workchip.work { background: var(--work); }
+.workchip.off { background: var(--off); }
