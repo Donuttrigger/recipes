@@ -365,7 +365,9 @@ export function render(view) {
     const to = new Date(from); to.setDate(to.getDate() + 7);
     const weekEvents = store.calReady ? store.calSources.flatMap((src) => {
       try {
-        return eventsBetween(sourceEvents(src), from, to).map((ev) => ({ ...ev, source: src.name, color: src.color }));
+        return eventsBetween(sourceEvents(src), from, to)
+          .filter((ev) => !/^\S+ Andrea (working|off)/.test(ev.title)) // work days copied into iCloud: shown as the day's chip instead
+          .map((ev) => ({ ...ev, source: src.name, color: src.color }));
       } catch { return []; }
     }) : [];
     let html = '';
